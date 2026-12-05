@@ -1,24 +1,12 @@
-# Lancement : docker compose up --build
-# Pour ajouter un philosophe : copier un bloc philo-N en changeant le nom et PHILOSOPHER_ID.
-
-x-philosopher: &philosopher
-  image: philosophes/philosopher-service
-  build: ./philosopher-service
-  restart: unless-stopped
-  depends_on:
-    kafka:
-      condition: service_healthy
-    eureka-server:
-      condition: service_started
-  environment: &philosopher-env
-    EUREKA_URL: http://eureka-server:8761/eureka
-    KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+# Infrastructure seule : Kafka et ZooKeeper, pour lancer les services Java à la main (parties 1 à 5).
+# Lancement : docker compose up -d
+# Pile complète en conteneurs (partie 6) : docker compose -f deploy/docker-compose.yml up -d --build
 
 services:
   kafka:
     image: apache/kafka:3.9.0
     ports:
-      - "29092:29092"   # accès depuis la machine hôte (Eclipse)
+      - "29092:29092"   # accès depuis la machine hôte (services lancés avec mvnw)
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
@@ -27,7 +15,7 @@ services:
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
       KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
-      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
@@ -41,53 +29,4 @@ services:
   zookeeper:
     image: zookeeper:3.9
     ports:
-      - "2181:2181"
-  
-  
-
-  eureka-server:
-    image: philosophes/eureka-server
-    build: ./eureka-server
-    ports:
-      - "8761:8761"
-
-  monitor-service:
-    image: philosophes/monitor-service
-    build: ./monitor-service
-    ports:
-      - "8080:8080"
-    restart: unless-stopped
-    depends_on:
-      kafka:
-        condition: service_healthy
-      eureka-server:
-        condition: service_started
-    environment:
-      EUREKA_URL: http://eureka-server:8761/eureka
-      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
-
-  philo-1:
-    <<: *philosopher
-    environment:
-      <<: *philosopher-env
-      PHILOSOPHER_ID: platon
-  philo-2:
-    <<: *philosopher
-    environment:
-      <<: *philosopher-env
-      PHILOSOPHER_ID: aristote
-  philo-3:
-    <<: *philosopher
-    environment:
-      <<: *philosopher-env
-      PHILOSOPHER_ID: socrate
-  philo-4:
-    <<: *philosopher
-    environment:
-      <<: *philosopher-env
-      PHILOSOPHER_ID: kant
-  philo-5:
-    <<: *philosopher
-    environment:
-      <<: *philosopher-env
-      PHILOSOPHER_ID: descartes
+      - "2181:2181"     # utilisé par la partie 3.4
