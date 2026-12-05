@@ -1,0 +1,4 @@
+-------------------------------------------------------------------------------
+Test set: com.example.philosopher_zk.ForkLockManagerTest
+-------------------------------------------------------------------------------
+Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 1.742 s -- in com.example.philosopher_zk.ForkLockManagerTest

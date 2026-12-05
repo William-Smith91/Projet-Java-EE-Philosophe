@@ -1,0 +1,58 @@
+# Partie 3.4 : 5 philosophes coordonnés par ZooKeeper.
+# StatefulSet : noms stables zk-philosopher-0 à 4 ; le numéro du pod donne PHILOSOPHER_INDEX.
+# Un pod qui tombe est recréé avec le même numéro ; ZooKeeper libère ses fourchettes à l'expiration de sa session.
+apiVersion: v1
+kind: Service
+metadata:
+  name: zk-philosopher
+  namespace: philosophes
+spec:
+  clusterIP: None                      # service « headless » : un nom DNS par pod (zk-philosopher-0.zk-philosopher)
+  selector: { app: zk-philosopher }
+  ports:
+    - name: http
+      port: 8201
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: zk-philosopher
+  namespace: philosophes
+spec:
+  serviceName: zk-philosopher
+  replicas: 5                          # à garder égal à PHILOSOPHER_COUNT
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: { app: zk-philosopher }
+  template:
+    metadata:
+      labels: { app: zk-philosopher }
+    spec:
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 15
+      containers:
+        - name: philosopher
+          image: philosophes/philosopher-zk:latest
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-c", "export PHILOSOPHER_INDEX=${HOSTNAME##*-}; exec java -jar /app/app.jar"]
+          ports:
+            - containerPort: 8201
+          env:
+            - { name: PHILOSOPHER_COUNT, value: "5" }
+            - { name: KAFKA_BOOTSTRAP_SERVERS, value: "kafka:9092" }
+            - { name: ZOOKEEPER_CONNECT, value: "zookeeper:2181" }
+            - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=75" }
+            - { name: LOGGING_STRUCTURED_FORMAT_CONSOLE, value: "ecs" }
+          startupProbe:
+            httpGet: { path: /actuator/health/liveness, port: 8201 }
+            periodSeconds: 5
+            failureThreshold: 36
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: 8201 }
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: 8201 }
+            periodSeconds: 5
+          resources:
+            requests: { memory: 256Mi, cpu: 100m }
+            limits: { memory: 512Mi }

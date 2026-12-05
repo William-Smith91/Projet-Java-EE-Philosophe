@@ -1,0 +1,51 @@
+# Moniteur (tableau de bord) : consomme les événements Kafka. Accessible sur http://localhost:8090
+apiVersion: v1
+kind: Service
+metadata:
+  name: monitor
+  namespace: philosophes
+spec:
+  type: LoadBalancer                   # Docker Desktop l'expose sur localhost
+  selector: { app: monitor }
+  ports:
+    - name: http
+      port: 8090
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: monitor
+  namespace: philosophes
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: monitor }
+  template:
+    metadata:
+      labels: { app: monitor }
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: monitor
+          image: philosophes/monitor:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8090
+          env:
+            - { name: KAFKA_BOOTSTRAP_SERVERS, value: "kafka:9092" }
+            - { name: MONITOR_TITLE, value: "Philosophes (ZooKeeper, partie 3.4)" }
+            - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=75" }
+            - { name: LOGGING_STRUCTURED_FORMAT_CONSOLE, value: "ecs" }
+          startupProbe:
+            httpGet: { path: /actuator/health/liveness, port: 8090 }
+            periodSeconds: 5
+            failureThreshold: 36
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: 8090 }
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: 8090 }
+            periodSeconds: 5
+          resources:
+            requests: { memory: 256Mi, cpu: 100m }
+            limits: { memory: 512Mi }

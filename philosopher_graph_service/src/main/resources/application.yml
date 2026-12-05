@@ -1,6 +1,10 @@
 server:
   port: ${PORT:8301}                  # Master : 8301 ; Workers : 8302 à 8305
 
+spring:
+  application:
+    name: philosopher-graph-service
+
 philosopher:
   id: ${PHILOSOPHER_ID:}              # vide = "philosophe-<port>"
 
@@ -16,3 +20,17 @@ graph:
 worker:
   delay-ms: ${WORKER_DELAY_MS:0}            # panne simulée : délai ajouté à chaque tâche
   failure-rate: ${WORKER_FAILURE_RATE:0}    # panne simulée : proportion de tâches en erreur 500
+
+# Partie 6 : supervision. /actuator/health/liveness et /readiness pour Kubernetes, /actuator/prometheus pour Prometheus.
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name}

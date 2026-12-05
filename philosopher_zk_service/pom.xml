@@ -27,6 +27,17 @@
 			<artifactId>spring-boot-starter-webmvc</artifactId>
 		</dependency>
 
+		<!-- Partie 6 : sondes de santé (Kubernetes) et métriques Prometheus -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-actuator</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>io.micrometer</groupId>
+			<artifactId>micrometer-registry-prometheus</artifactId>
+			<scope>runtime</scope>
+		</dependency>
+
 		<!-- Client ZooKeeper de haut niveau : verrous distribués (recettes InterProcessMutex / MultiLock) -->
 		<dependency>
 			<groupId>org.apache.curator</groupId>

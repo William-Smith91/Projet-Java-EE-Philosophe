@@ -30,3 +30,17 @@ logging:
   level:
     org.apache.zookeeper: WARN        # le client ZooKeeper est très bavard en INFO
     org.apache.curator: WARN
+
+# Partie 6 : supervision. /actuator/health/liveness et /readiness pour Kubernetes, /actuator/prometheus pour Prometheus.
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name}
