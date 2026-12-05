@@ -79,5 +79,3 @@ cd supervisor_service2; .\mvnw test
 ## Ce qu'on en retient
 
 Un superviseur central ne suffit pas s'il traite les demandes une par une, sans vue d'ensemble ni protection contre les demandes simultanées. La partie 3 corrige ces défauts, d'abord avec un verrou, puis sans aucun superviseur.
-
-Le dossier `philosopher_service2` est une copie à l'identique du philosophe de la partie 1 : il ne contacte pas le superviseur.

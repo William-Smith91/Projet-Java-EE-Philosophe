@@ -90,4 +90,4 @@ Pour observer :
 
 La partie 3.4 traite la limite 1 avec un outil spécialisé, ZooKeeper.
 
-Le test `TokenNodeTest.unTransfertEnDoublonEstIgnore` échoue : son scénario est mal construit, et le protocole n'est pas en cause. L'explication est dans [`PARTIE4_TESTS.md`](../PARTIE4_TESTS.md).
+Le test `TokenNodeTest.unTransfertEnDoublonEstIgnore` échoue : son scénario est mal construit, et le protocole n'est pas en cause. L'explication est dans [`PARTIE4_TESTS.md`](../docs/PARTIE4_TESTS.md).

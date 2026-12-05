@@ -65,5 +65,3 @@ Le tableau de bord est sur http://localhost:8090. Cliquez sur un nom pour voir l
 ## Ce qui manque encore
 
 Les philosophes ne partagent rien, donc il n'y a ni conflit, ni attente, ni risque. Les parties suivantes introduisent les fourchettes partagées, et avec elles les vrais problèmes.
-
-Les dossiers `philosopher_service2` et `philosopher_service_p3` sont des copies à l'identique de `philosopher_service`.

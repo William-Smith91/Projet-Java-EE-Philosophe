@@ -51,5 +51,3 @@ Le philosophe est écrit, mais le superviseur qui répond à `take-both` et `rel
 2. **Ce qui reste.** Il n'y a pas de file d'attente : un philosophe malchanceux peut voir ses voisins obtenir les fourchettes à chaque fois, c'est la famine. L'attente active (redemander toutes les 100 ms) charge aussi inutilement le superviseur. Enfin, le superviseur reste un point unique : s'il tombe, plus personne ne mange.
 
 La partie 3.3 supprime le superviseur central.
-
-Le dossier `philosopher_service_p3` est une copie à l'identique du philosophe de la partie 1.

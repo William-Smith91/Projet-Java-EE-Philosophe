@@ -32,7 +32,7 @@ Dans ce projet, **chaque philosophe est un programme indépendant** (un microser
 | 3.1 et 3.2 | Le superviseur attribue les deux fourchettes d'un coup, d'abord sans verrou, puis avec un verrou (section critique) | Client écrit, superviseur à compléter | [`philosopher_supervised_service_p3`](philosopher_supervised_service_p3/README.md) |
 | 3.3 | Plus de superviseur : les philosophes se passent des jetons, avec un protocole distribué horodaté | Fonctionne et est testé | [`philosopher_supervised_service_p3_jeton`](philosopher_supervised_service_p3_jeton/README.md) |
 | 3.4 | Même problème résolu avec un outil spécialisé, ZooKeeper (verrous distribués), et comparaison avec la 3.3 | Fonctionne et est testé | [`philosopher_zk_service`](philosopher_zk_service/README.md) |
-| 4 | Stratégie de tests : unitaires, intégration, concurrence, résilience, analyse | 117 tests au vert | [`PARTIE4_TESTS.md`](PARTIE4_TESTS.md) |
+| 4 | Stratégie de tests : unitaires, intégration, concurrence, résilience, analyse | 117 tests au vert | [`docs/PARTIE4_TESTS.md`](docs/PARTIE4_TESTS.md) |
 | 5 | Un philosophe « Master » répartit un calcul sur un grand graphe entre 4 philosophes « Workers » | Fonctionne, mesuré | [`philosopher_graph_service`](philosopher_graph_service/README.md) |
 | 6 | Conteneurs Docker, orchestration Kubernetes, chaîne CI/CD, supervision | Déployé sur Kubernetes | [`deploy`](deploy/README.md) |
 
@@ -114,12 +114,11 @@ docker compose up -d kafka zookeeper
 | Dossier | Partie | Rôle |
 |---|---|---|
 | `philosopher_service`, `monitor_service` | 1 | Philosophe et tableau de bord |
-| `philosopher_service2`, `philosopher_service_p3` | | Copies à l'identique de `philosopher_service` |
 | `supervisor_service2`, `philosopher_supervised_service2`, `monitor_service2` | 2 | Superviseur naïf, philosophe supervisé, tableau de bord |
 | `philosopher_supervised_service_p3`, `monitor_service_p3` | 3.1 et 3.2 | Philosophe qui demande ses deux fourchettes d'un coup, tableau de bord |
 | `philosopher_supervised_service_p3_jeton` | 3.3 | Protocole distribué par jetons |
 | `philosopher_zk_service` | 3.4 | Verrous distribués ZooKeeper et comparaison |
-| `PARTIE4_TESTS.md` | 4 | Stratégie et résultats des tests |
+| `docs` | 4 | Rapport technique, stratégie et résultats des tests, fiche des tests essentiels |
 | `philosopher_graph_service` | 5 | Master et Workers, calcul sur graphe |
 | `deploy`, `.github/workflows` | 6 | Docker Compose, Kubernetes, Prometheus, CI/CD |
 | `docker-compose.yml` (racine) | | Kafka et ZooKeeper seuls, pour lancer les parties à la main |
