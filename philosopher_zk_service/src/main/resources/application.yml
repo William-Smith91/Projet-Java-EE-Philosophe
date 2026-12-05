@@ -1,0 +1,32 @@
+server:
+  port: ${PORT:8201}                  # 8201 + index par convention (seulement pour /zk/status)
+
+spring:
+  application:
+    name: philosopher-zk-service
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+
+philosopher:
+  id: ${PHILOSOPHER_ID:}              # vide = "philosophe-<index>"
+  index: ${PHILOSOPHER_INDEX:0}       # de 0 à count-1 ; fourchettes index et (index+1) mod count
+  count: ${PHILOSOPHER_COUNT:5}       # nombre de philosophes = nombre de fourchettes
+  topic: philosopher-events           # même topic que la 3.3 : monitor_service_p3 fonctionne sans changement
+  think-min-ms: 1000
+  think-max-ms: 3000
+  eat-min-ms: 1000
+  eat-max-ms: 2000
+
+zookeeper:
+  connect: ${ZOOKEEPER_CONNECT:localhost:2181}
+  base-path: /philosophers            # verrous sous /philosophers/locks, garde-fou sous /philosophers/in-use
+  session-timeout-ms: 10000           # délai après lequel ZooKeeper libère les verrous d'un philosophe tombé
+  connection-timeout-ms: 5000
+
+logging:
+  level:
+    org.apache.zookeeper: WARN        # le client ZooKeeper est très bavard en INFO
+    org.apache.curator: WARN
