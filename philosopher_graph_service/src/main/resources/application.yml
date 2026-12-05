@@ -1,0 +1,18 @@
+server:
+  port: ${PORT:8301}                  # Master : 8301 ; Workers : 8302 à 8305
+
+philosopher:
+  id: ${PHILOSOPHER_ID:}              # vide = "philosophe-<port>"
+
+graph:
+  # Workers utilisés par le Master (toutes les instances exposent aussi les endpoints Worker)
+  workers: ${WORKERS:http://localhost:8302,http://localhost:8303,http://localhost:8304,http://localhost:8305}
+  tasks-per-worker: 2                 # partitions = Workers x 2 : grain plus fin pour répartir et relancer
+  task-timeout-ms: 10000              # au-delà, un appel est considéré comme échoué et la tâche relancée
+  speculate-after-ms: 2000            # tâche encore en cours après ce délai : copie lancée sur un Worker libre
+  steal-after-ms: 300                 # tâche réservée à un Worker mais toujours en attente : un autre la prend
+  max-attempts: 10                    # essais par tâche avant d'abandonner le calcul
+
+worker:
+  delay-ms: ${WORKER_DELAY_MS:0}            # panne simulée : délai ajouté à chaque tâche
+  failure-rate: ${WORKER_FAILURE_RATE:0}    # panne simulée : proportion de tâches en erreur 500
