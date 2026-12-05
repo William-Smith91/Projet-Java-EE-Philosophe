@@ -4,7 +4,7 @@ Projet de Master Informatique (Java EE, Spring Boot) : du comportement naïf à 
 
 [![CI/CD](https://github.com/William-Smith91/Projet-Java-EE-Philosophe/actions/workflows/ci.yml/badge.svg?branch=Florian)](https://github.com/William-Smith91/Projet-Java-EE-Philosophe/actions/workflows/ci.yml)
 
-## Le problème, en deux minutes
+## Le problème :
 
 Cinq philosophes sont assis autour d'une table ronde. Entre chaque paire de voisins se trouve une fourchette : il y a donc 5 fourchettes. Chaque philosophe alterne trois états : il **pense**, puis il **a faim**, puis il **mange**, et recommence. Pour manger, il lui faut les **deux** fourchettes qui l'entourent, la sienne et celle de son voisin.
 
