@@ -111,12 +111,13 @@ Durée indicative : environ 1 à 2 minutes pour la 3.3 (démarrage de 11 context
 
 ## Résultats
 
-Exécution du 5 décembre 2026, sous Windows, Java 21, Spring Boot 4.1.2 et Curator 5.9.0.
+Exécution du 5 décembre 2026, sous Windows, Java 21, Spring Boot 4.1.2 et Curator 5.9.0. Les tests de la partie 5 ne relèvent pas de la partie 4 au sens du sujet, mais ils sont regroupés ici pour que tous les résultats soient au même endroit.
 
 | Service | Tests exécutés | Échecs | Erreurs | Durée |
 |---|---|---|---|---|
 | `philosopher_supervised_service_p3_jeton` (3.3) | 109 | 0 | 0 | 54,8 s |
 | `philosopher_zk_service` (3.4) | 8 | 0 | 0 | 17,9 s |
+| `philosopher_graph_service` (partie 5) | 24 | 0 | 0 | 41,1 s |
 
 Détail pour la 3.3 :
 
@@ -131,6 +132,10 @@ Détail pour la 3.3 :
 | `PhilosopherServiceApplicationTests` | 1 |
 
 Détail pour la 3.4 : `ForkLockManagerTest` 5, `ForkLockConcurrencyTest` 1, `ForkLockResilienceTest` 2. Pendant le test de coupure, le philosophe détecte la perte de connexion (le test vérifie `lostLocks` égal à 1), puis le client passe en `RECONNECTED` : la session survit au redémarrage du serveur.
+
+Détail pour la partie 5 : `VertexPartitionerTest` 9, `TaskSchedulerTest` 7, `MasterWorkerIntegrationTest` 8. Le test d'intégration a affiché « 23 cibles accessibles sur 39 » : le parcours distribué a bien été comparé au parcours séquentiel sur des cibles accessibles et inaccessibles.
+
+La liste des tests essentiels de toutes les parties est dans [`tests/README.md`](tests/README.md).
 
 Nombre de repas par philosophe et nombre d'observations du test d'intégration : à relever avec
 `.\mvnw test "-Dtest=PhilosophersIntegrationTest" | Select-String "gration\]"`.
