@@ -1,5 +1,25 @@
 # Partie 4 : stratégie de tests
 
+## En bref
+
+Un programme distribué peut sembler marcher pendant une démonstration et échouer une fois sur mille, quand deux messages se croisent au mauvais moment. Les tests automatiques servent à provoquer ces situations rares, volontairement et des milliers de fois, puis à vérifier qu'aucune règle n'est violée. La règle la plus importante : une fourchette n'est jamais tenue par deux philosophes à la fois.
+
+On a écrit cinq familles de tests, de la plus petite échelle à la plus grande.
+
+| Famille | Question posée | Image |
+|---|---|---|
+| Tests unitaires | Une pièce isolée fait-elle exactement ce qu'on attend ? | Tester un moteur sur un banc, hors de la voiture |
+| Tests d'intégration | Les pièces assemblées fonctionnent-elles ensemble ? | Faire rouler la voiture entière |
+| Tests de concurrence | Que se passe-t-il quand tout arrive en même temps ? | 40 personnes qui poussent la même porte au même instant |
+| Tests de résilience | Que se passe-t-il quand quelque chose tombe en panne ? | Couper le courant en pleine marche |
+| Analyse | Qu'est-ce que les tests prouvent vraiment, et qu'est-ce qu'ils ne peuvent pas prouver ? | Le rapport de l'inspecteur |
+
+**Résultat :** 109 tests pour le protocole par jetons (3.3) et 8 pour ZooKeeper (3.4), tous au vert.
+
+**Lien avec l'outillage du sujet.** JUnit 5 lance les tests et Mockito fabrique de faux objets, par exemple un faux réseau qui enregistre les messages au lieu de les envoyer. Les outils de test de Spring Boot permettent de démarrer cinq vrais philosophes dans un seul programme de test.
+
+---
+
 Les tests portent sur le protocole distribué par jetons (3.3, `philosopher_supervised_service_p3_jeton`) et, en complément, sur la solution ZooKeeper (3.4, `philosopher_zk_service`).
 Outils : JUnit 5, Mockito, AssertJ, `SpringApplicationBuilder` (plusieurs microservices Spring Boot dans une JVM), serveur HTTP du JDK, `curator-test` (ZooKeeper embarqué).
 

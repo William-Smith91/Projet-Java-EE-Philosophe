@@ -1,5 +1,29 @@
 # Partie 5 : architecture Master–Worker, calcul distribué sur un graphe
 
+## En bref
+
+On change de problème, mais pas d'acteurs. Un **graphe** est un ensemble de points (les nœuds) reliés par des liens (les arêtes), comme un réseau social où les nœuds sont des personnes et les arêtes des amitiés. Le **degré** d'un nœud est son nombre de liens, par exemple le nombre d'amis d'une personne.
+
+Un philosophe, le **Master**, possède un très grand graphe : jusqu'à un million de nœuds et cinq millions d'arêtes, générés au hasard. Plutôt que de tout compter seul, il découpe le graphe en 8 morceaux et les confie à 4 autres philosophes, les **Workers**. Chaque Worker libre vient chercher le morceau suivant. Chaque Worker compte les liens de ses nœuds et renvoie son résultat. Le Master assemble le tout.
+
+```mermaid
+flowchart LR
+    M[Master<br/>philosophe 0] -- "un morceau du graphe" --> W1[Worker 1]
+    M -- "un morceau" --> W2[Worker 2]
+    M -- "un morceau" --> W3[Worker 3]
+    M -- "un morceau" --> W4[Worker 4]
+    W1 & W2 & W3 & W4 -- "degrés de mes nœuds" --> M
+```
+
+Trois difficultés se posent :
+1. **Les liens qui traversent deux morceaux risquent d'être comptés deux fois.** Solution : chaque Worker ne compte que les extrémités qui appartiennent à son morceau.
+2. **Un Worker peut tomber en panne ou répondre en retard.** Solution : le Master redonne la tâche à un autre Worker, et garde la première réponse reçue pour chaque morceau.
+3. **Plus de Workers ne veut pas forcément dire plus rapide.** On l'a mesuré : envoyer une arête par le réseau coûte bien plus cher que de la compter.
+
+La même organisation sert ensuite à répondre à une autre question : peut-on aller d'un nœud A à un nœud B en suivant les liens ? C'est le problème d'accessibilité.
+
+---
+
 Service `philosopher_graph_service`, lancé en 5 instances du même programme.
 Le philosophe 0 joue le rôle de Master (port 8301). Les philosophes 1 à 4 sont des Workers (ports 8302 à 8305).
 Toutes les instances exposent les endpoints Worker ; seul le Master reçoit la liste des Workers (`graph.workers`).

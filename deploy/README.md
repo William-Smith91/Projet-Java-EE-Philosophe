@@ -1,5 +1,30 @@
 # Partie 6 : approche DevOps
 
+## En bref
+
+Jusqu'ici, on lançait chaque programme à la main, dans une fenêtre par philosophe. Cette partie automatise tout ce qui se passe entre « le code est écrit » et « le système tourne et on le surveille ».
+
+| Outil | Rôle | Analogie |
+|---|---|---|
+| **Docker** | Emballe chaque service avec tout ce qu'il lui faut (Java, bibliothèques) dans un conteneur, qui tourne à l'identique sur n'importe quelle machine | Un conteneur maritime standard |
+| **Docker Compose** | Démarre les 14 conteneurs du système d'une seule commande | Une liste de lancement |
+| **Kubernetes** | Fait tourner les conteneurs, vérifie en permanence qu'ils répondent, et redémarre ceux qui tombent | Un chef d'orchestre |
+| **Kafka** | Transporte les événements des philosophes vers le tableau de bord, même si celui-ci est momentanément arrêté | Une boîte aux lettres |
+| **GitHub Actions (CI/CD)** | À chaque envoi de code, relance tous les tests, vérifie les fichiers de déploiement et fabrique les conteneurs | Un contrôle qualité automatique |
+| **Prometheus** | Relève toutes les 15 secondes des mesures sur chaque service (repas, attentes, erreurs) et déclenche des alertes | Un tableau de bord de centrale |
+
+**Résultat :** les 14 services de la partie 3.4 et de la partie 5 tournent sur Kubernetes : 5 philosophes, Master et 4 Workers, moniteur, Kafka, ZooKeeper et Prometheus. Le calcul distribué y donne exactement le même résultat qu'en local, et les 11 services Java sont surveillés.
+
+```mermaid
+flowchart LR
+    Dev[Code envoyé<br/>sur GitHub] --> CI[GitHub Actions :<br/>tests, vérification,<br/>images Docker]
+    CI --> Reg[(Images publiées<br/>sur ghcr.io)]
+    Reg --> K8s[Kubernetes :<br/>démarre, surveille,<br/>redémarre]
+    K8s --> Prom[Prometheus :<br/>mesures et alertes]
+```
+
+---
+
 Ce qui est déployé : la partie 3.4 (5 philosophes coordonnés par ZooKeeper, le moniteur, Kafka et ZooKeeper) et la partie 5 (le Master et 4 Workers du calcul sur graphe), avec Prometheus pour la supervision.
 
 | Élément | Fichier |
