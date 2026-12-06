@@ -1,0 +1,11 @@
+server:
+  port: 8095
+
+spring:
+  application:
+    name: supervisor-p3-service
+
+supervisor:
+  fork-count: 5
+  locking: ${SUPERVISOR_LOCKING:false}              # false = 3.1 (sans verrou), true = 3.2 (avec verrou)
+  check-to-act-delay-ms: ${CHECK_DELAY_MS:0}        # élargit la fenêtre entre vérification et écriture
