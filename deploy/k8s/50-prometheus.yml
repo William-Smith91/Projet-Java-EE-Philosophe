@@ -1,0 +1,120 @@
+# Supervision : Prometheus lit /actuator/prometheus de chaque service et évalue les règles d'alerte.
+# Accessible sur http://localhost:9090 (onglets Graph, Targets et Alerts).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-config
+  namespace: philosophes
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 15s
+      evaluation_interval: 15s
+    rule_files:
+      - /etc/prometheus/alerts.yml
+    scrape_configs:
+      - job_name: philosophes
+        metrics_path: /actuator/prometheus
+        static_configs:
+          - targets:
+              - zk-philosopher-0.zk-philosopher:8201
+              - zk-philosopher-1.zk-philosopher:8201
+              - zk-philosopher-2.zk-philosopher:8201
+              - zk-philosopher-3.zk-philosopher:8201
+              - zk-philosopher-4.zk-philosopher:8201
+      - job_name: monitor
+        metrics_path: /actuator/prometheus
+        static_configs:
+          - targets: [monitor:8090]
+      - job_name: graph
+        metrics_path: /actuator/prometheus
+        static_configs:
+          - targets:
+              - graph-master:8301
+              - graph-worker-0.graph-worker:8301
+              - graph-worker-1.graph-worker:8301
+              - graph-worker-2.graph-worker:8301
+              - graph-worker-3.graph-worker:8301
+  alerts.yml: |
+    # Règles d'alerte communes à Docker Compose et Kubernetes. Visibles dans Prometheus, onglet Alerts.
+    groups:
+      - name: philosophes
+        rules:
+          - alert: ServiceInjoignable
+            expr: up == 0
+            for: 30s
+            labels: { severity: critical }
+            annotations:
+              summary: "{{ $labels.instance }} ne répond plus depuis 30 s"
+
+          - alert: ExclusionMutuelleViolee
+            expr: increase(philosopher_violations_total[5m]) > 0
+            labels: { severity: critical }
+            annotations:
+              summary: "{{ $labels.philosopher }} a utilisé une fourchette déjà prise"
+
+          - alert: PhilosopheAffame
+            expr: increase(philosopher_meals_total[2m]) == 0
+            for: 1m
+            labels: { severity: warning }
+            annotations:
+              summary: "{{ $labels.philosopher }} n'a pas mangé depuis 3 minutes (blocage ou famine)"
+
+          - alert: ZooKeeperDeconnecte
+            expr: philosopher_zookeeper_connected == 0
+            for: 30s
+            labels: { severity: critical }
+            annotations:
+              summary: "{{ $labels.philosopher }} n'est plus connecté à ZooKeeper"
+
+          - alert: WorkerEnErreur
+            expr: sum by (instance) (rate(http_server_requests_seconds_count{uri=~"/worker/.*", status=~"5.."}[1m])) > 0
+            labels: { severity: warning }
+            annotations:
+              summary: "{{ $labels.instance }} renvoie des erreurs 5xx au Master"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prometheus
+  namespace: philosophes
+spec:
+  type: LoadBalancer
+  selector: { app: prometheus }
+  ports:
+    - name: http
+      port: 9090
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prometheus
+  namespace: philosophes
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: prometheus }
+  template:
+    metadata:
+      labels: { app: prometheus }
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: prometheus
+          image: prom/prometheus:v2.53.0
+          args: ["--config.file=/etc/prometheus/prometheus.yml"]
+          ports:
+            - containerPort: 9090
+          volumeMounts:
+            - name: config
+              mountPath: /etc/prometheus
+          readinessProbe:
+            httpGet: { path: /-/ready, port: 9090 }
+            periodSeconds: 5
+          resources:
+            requests: { memory: 256Mi, cpu: 100m }
+            limits: { memory: 512Mi }
+      volumes:
+        - name: config
+          configMap:
+            name: prometheus-config

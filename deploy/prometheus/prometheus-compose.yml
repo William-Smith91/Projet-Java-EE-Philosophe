@@ -1,0 +1,21 @@
+# Prometheus pour Docker Compose : cibles désignées par le nom des services.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+scrape_configs:
+  - job_name: philosophes
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [philo-0:8201, philo-1:8201, philo-2:8201, philo-3:8201, philo-4:8201]
+  - job_name: monitor
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [monitor:8090]
+  - job_name: graph
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [graph-master:8301, graph-worker-1:8301, graph-worker-2:8301, graph-worker-3:8301, graph-worker-4:8301]

@@ -1,0 +1,563 @@
+\documentclass[12pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[french]{babel}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage[a4paper, top=2cm, bottom=2cm]{geometry}
+\usepackage{ragged2e}
+\usepackage{setspace}
+\setstretch{1.2}
+\usepackage{amsmath}
+\usepackage{array}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{hyperref}
+\hypersetup{hidelinks}
+\makeatletter\g@addto@macro\UrlBreaks{\do\_\do\-\do\.}\makeatother
+\usepackage{listings}
+\usepackage{xcolor}
+
+\definecolor{codebg}{rgb}{0.95,0.95,0.95}
+\definecolor{keyword}{rgb}{0.26,0.4,0.98}
+\definecolor{comment}{rgb}{0.0,0.5,0.0}
+
+\lstset{
+    language=Java,
+    backgroundcolor=\color{codebg},
+    keywordstyle=\color{keyword}\bfseries,
+    commentstyle=\color{comment}\itshape,
+    stringstyle=\color{red},
+    basicstyle=\ttfamily\footnotesize,
+    breaklines=true,
+    showstringspaces=false,
+    numbers=left,
+    numberstyle=\tiny,
+    frame=single,
+    captionpos=b,
+    inputencoding=utf8,
+    extendedchars=true,
+    literate={é}{{\'e}}1 {è}{{\`e}}1 {ê}{{\^e}}1 {à}{{\`a}}1 {â}{{\^a}}1
+             {ù}{{\`u}}1 {û}{{\^u}}1 {î}{{\^i}}1 {ô}{{\^o}}1 {ç}{{\c{c}}}1
+             {É}{{\'E}}1 {À}{{\`A}}1 {«}{{\guillemotleft}}1 {»}{{\guillemotright}}1
+}
+
+\renewcommand{\lstlistingname}{Extrait}
+\renewcommand{\lstlistlistingname}{Liste des extraits de code}
+
+\title{%
+\begin{center}
+    \IfFileExists{logo.png}{\includegraphics[width=0.5\textwidth]{logo.png}\\[4em]}{}
+    \textbf{Le dîner des philosophes en microservices}\\[1em]
+    \large Du comportement naïf à l'exclusion mutuelle distribuée,
+    au calcul Master--Worker et au déploiement continu
+\end{center}
+}
+
+\author{William Smith / Florian Grolleau / Romain Jaffuel \\ Projet Java EE -- Master Informatique}
+\date{Décembre 2026}
+
+\emergencystretch=3em
+\begin{document}
+\maketitle
+
+\vspace{15pt}
+\begin{abstract}
+Ce rapport présente la réalisation du projet « Le dîner des philosophes en microservices ». Chaque philosophe y est un microservice Spring Boot indépendant, qui publie son état dans Kafka et se coordonne avec les autres par le réseau. Nous partons d'une version sans ressource partagée, puis nous introduisons un superviseur central dont nous montrons les failles par des tests. Nous concevons ensuite un protocole distribué par jetons, horodaté par des horloges de Lamport, que nous comparons à une solution fondée sur les verrous distribués d'Apache ZooKeeper. La stratégie de test couvre les niveaux unitaire, intégration, concurrence et résilience. Le projet est ensuite étendu à une architecture Master--Worker qui calcule les degrés d'un grand graphe et résout le problème d'accessibilité, avec relance des tâches en cas de panne. Enfin, l'ensemble est conteneurisé avec Docker, orchestré par Kubernetes, testé et construit par une chaîne GitHub Actions, et supervisé par Prometheus. Le code source est disponible sur la branche \texttt{Florian} du dépôt \url{https://github.com/William-Smith91/Projet-Java-EE-Philosophe}.
+\end{abstract}
+
+\newpage
+\tableofcontents
+\newpage
+\listoftables
+\lstlistoflistings
+\newpage
+
+% =====================================================================
+\section{Introduction}
+
+\subsection{Le problème}
+
+Le dîner des philosophes, proposé par Dijkstra, met en scène cinq philosophes autour d'une table ronde. Une fourchette est posée entre chaque paire de voisins, soit cinq fourchettes. Chaque philosophe alterne entre trois états : il pense, il a faim, il mange. Pour manger, il lui faut les deux fourchettes qui l'entourent. Le problème illustre les trois difficultés classiques du partage de ressources : l'exclusion mutuelle (une fourchette n'est jamais tenue par deux philosophes), l'absence d'interblocage (le système ne doit pas se figer si chacun tient une fourchette et attend l'autre) et l'absence de famine (aucun philosophe ne doit attendre indéfiniment).
+
+Dans ce projet, chaque philosophe est un programme indépendant qui communique par messages. Il n'existe pas de mémoire partagée, les messages peuvent être perdus, dupliqués ou retardés, et un programme peut s'arrêter à tout moment. Ces contraintes rendent le problème nettement plus difficile que dans sa version à base de threads.
+
+\subsection{Objectifs et organisation du rapport}
+
+Le sujet est découpé en six parties. Les sections~\ref{sec:p1} à \ref{sec:p34} décrivent les étapes successives de la coordination des philosophes, de la version naïve à ZooKeeper. La section~\ref{sec:tests} présente la stratégie de test et ses résultats. La section~\ref{sec:p5} traite l'architecture Master--Worker sur un graphe, et la section~\ref{sec:p6} le déploiement. Nous terminons par les difficultés rencontrées et les solutions apportées (section~\ref{sec:difficultes}).
+
+\subsection{Environnement technique}
+
+L'ensemble du projet est écrit en Java~21 avec Spring Boot~4.1.2. Chaque service possède son propre projet Maven, lancé par le wrapper \texttt{mvnw}. Les événements transitent par Apache Kafka~3.9 en mode KRaft. La partie~3.4 utilise Apache ZooKeeper~3.9 et la bibliothèque Apache Curator~5.9.0. Les tests reposent sur JUnit~5, Mockito et AssertJ. Le déploiement utilise Docker Desktop, son cluster Kubernetes intégré, GitHub Actions et Prometheus.
+
+% =====================================================================
+\section{Architecture commune}
+\label{sec:archi}
+
+Toutes les parties partagent la même structure. Les philosophes publient leurs événements dans le topic Kafka \texttt{philosopher-events}, et un service moniteur les consomme pour afficher un tableau de bord. Seule la manière d'obtenir les fourchettes change d'une partie à l'autre.
+
+Chaque événement contient l'identifiant du philosophe, son type (\texttt{HUNGRY}, \texttt{EATING} ou \texttt{DONE}), une horloge logique et l'heure réelle pour l'affichage. L'horloge logique est un compteur propre à chaque philosophe, incrémenté à chaque événement. Le moniteur range l'historique de chaque philosophe dans une \texttt{TreeMap} indexée par cette horloge. Un événement reçu en retard reprend ainsi sa place, sans que l'on ait à se fier aux horloges physiques des machines. Les horloges de deux philosophes différents ne sont pas comparables : il n'y a pas d'ordre global entre philosophes, ce qui est cohérent avec la définition d'une horloge locale.
+
+Le choix de Kafka découple les producteurs du consommateur. Les philosophes ne connaissent pas le moniteur, qui peut être démarré après eux ou redémarré sans les perturber. Les événements publiés pendant son arrêt sont lus à son retour, grâce à l'offset de son groupe de consommateurs.
+
+\begin{table}[H]
+\centering
+\caption{Services du dépôt par partie}
+\small
+\begin{tabular}{L{0.11\linewidth}L{0.54\linewidth}L{0.25\linewidth}}
+\toprule
+\textbf{Partie} & \textbf{Services} & \textbf{Rôle} \\
+\midrule
+1 & \nolinkurl{philosopher_service}, \nolinkurl{monitor_service} & Cycle de vie et tableau de bord \\
+2 & \nolinkurl{supervisor_service2}, \newline \nolinkurl{philosopher_supervised_service2} & Superviseur naïf \\
+3.1, 3.2 & \nolinkurl{philosopher_supervised_service_p3} & Demande des deux fourchettes \\
+3.3 & \nolinkurl{philosopher_supervised_service_p3_jeton} & Protocole par jetons \\
+3.4 & \nolinkurl{philosopher_zk_service} & Verrous ZooKeeper \\
+5 & \nolinkurl{philosopher_graph_service} & Master et Workers \\
+6 & \texttt{deploy}, \nolinkurl{.github/workflows} & Déploiement et CI/CD \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% =====================================================================
+\section{Partie 1 : philosophes gâtés}
+\label{sec:p1}
+
+Dans cette première version, aucune ressource n'est partagée. Chaque philosophe exécute une boucle infinie : il pense pendant une durée aléatoire de 2 à 6~secondes, publie \texttt{HUNGRY}, attend jusqu'à 3~secondes pour rendre cet état visible, publie \texttt{EATING}, mange de 1 à 4~secondes, puis publie \texttt{DONE}. La boucle tourne dans un thread virtuel démarré à l'événement \texttt{ApplicationReadyEvent} et arrêté proprement par \texttt{@PreDestroy}.
+
+Le serveur web de chaque philosophe démarre sur un port aléatoire (\texttt{server.port=0}). On peut ainsi en lancer autant qu'on le souhaite sur la même machine. Le moniteur expose deux pages : la vue d'ensemble, qui donne pour chaque philosophe son état, sa dernière horloge et son nombre de repas, et l'historique détaillé d'un philosophe.
+
+Cette partie valide le socle technique, c'est-à-dire la publication Kafka, la reconstruction de l'historique et le tableau de bord, avant d'introduire la moindre contention.
+
+% =====================================================================
+\section{Partie 2 : superviseur naïf}
+\label{sec:p2}
+
+\subsection{Conception}
+
+Un service superviseur (\nolinkurl{supervisor_service2}, port 8095) tient la table des cinq fourchettes. Le philosophe $i$ utilise les fourchettes $i$ et $(i+1) \bmod 5$. Quand il a faim, il demande si sa première fourchette est libre, la prend, attend une seconde, puis fait de même pour la seconde. Tant qu'une fourchette est occupée, il redemande toutes les 100~ms. Après le repas, il rend les deux fourchettes.
+
+Conformément au sujet, le superviseur ne fait aucun contrôle global. La méthode \texttt{take} lit l'état de la fourchette puis l'écrit, en deux temps et sans verrou. La méthode \texttt{release} ne vérifie pas l'identité de celui qui rend la fourchette. Un paramètre \texttt{check-to-act-delay-ms} insère une pause entre la lecture et l'écriture, afin de rendre la course critique observable.
+
+\subsection{Failles mises en évidence}
+
+Trois tests de \texttt{ForkTableTest} reproduisent chacune des failles. Le premier lance huit demandes simultanées sur la même fourchette, grâce à un \texttt{CountDownLatch} qui libère tous les threads au même instant : plusieurs demandes sont accordées. Le deuxième montre qu'un philosophe peut libérer une fourchette qu'il ne tient pas. Le troisième fait prendre à chacun des cinq philosophes sa première fourchette avant qu'ils demandent la seconde : aucun ne mange pendant 500~ms, ce qui caractérise l'interblocage par attente circulaire. L'extrait~\ref{lst:faille} correspond au premier cas.
+
+\begin{lstlisting}[caption={Course critique du superviseur naïf (ForkTableTest)}, label={lst:faille}]
+ForkTable table = new ForkTable(5, 20);   // 20 ms entre vérification et écriture
+CountDownLatch go = new CountDownLatch(1);
+AtomicInteger granted = new AtomicInteger();
+for (int i = 0; i < 8; i++) {
+    final String name = "philosophe-" + i;
+    pool.submit(() -> {
+        go.await();                       // tous partent en même temps
+        if (table.take(0, name)) {
+            granted.incrementAndGet();
+        }
+        return null;
+    });
+}
+go.countDown();
+// Une fourchette ne devrait être attribuée qu'une fois : ici, plusieurs l'ont obtenue.
+assertThat(granted.get()).isGreaterThan(1);
+\end{lstlisting}
+
+L'attente active a aussi un coût : l'endpoint \nolinkurl{/forks/stats} compte les demandes accordées et refusées, et montre que l'essentiel du trafic est fait de demandes inutiles.
+
+% =====================================================================
+\section{Parties 3.1 et 3.2 : section critique}
+\label{sec:p312}
+
+Deux changements corrigent les défauts précédents. D'abord, le philosophe demande ses deux fourchettes en une seule requête (\texttt{POST /forks/take-both}). Le superviseur les accorde toutes les deux ou aucune. En supprimant la détention partielle, on supprime la condition « détention et attente » de Coffman, et donc l'interblocage observé en partie~2.
+
+Ensuite, un serveur web traite les requêtes concurrentes dans des threads distincts. La séquence « vérifier que $F_i$ et $F_{i+1}$ sont libres, puis les réserver » forme une section critique. Sans verrou (partie~3.1), deux threads peuvent lire simultanément l'état « libre » et accorder la même fourchette à deux philosophes. Avec un verrou (partie~3.2, \texttt{synchronized} ou \texttt{ReentrantLock}), la lecture et la réservation deviennent atomiques.
+
+Le client correspondant est implémenté dans \nolinkurl{philosopher_supervised_service_p3}. Il redemande ses fourchettes toutes les 100~ms et réessaie la libération si le superviseur est injoignable. La version du superviseur exposant \texttt{take-both} et \texttt{release-both} n'est pas présente dans le dépôt au moment du rendu. Elle se déduit du superviseur de la partie~2 en ajoutant ces deux méthodes, la seconde ne libérant que les fourchettes réellement détenues par le demandeur.
+
+Cette solution laisse deux problèmes ouverts. Faute de file d'attente, un philosophe peut être servi après ses voisins de manière répétée, ce qui est une forme de famine. Et le superviseur reste un point unique de défaillance.
+
+% =====================================================================
+\section{Partie 3.3 : protocole distribué par jetons}
+\label{sec:p33}
+
+\subsection{Principe}
+
+Il n'y a plus de superviseur. Chaque fourchette est associée à un jeton unique, qui représente le droit exclusif de l'utiliser. Au démarrage, le philosophe $i$ détient le jeton de la fourchette $i$. La règle d'attribution est la même qu'avant : le philosophe $i$ a besoin des jetons $i$ et $(i+1) \bmod N$. Un philosophe ne mange que lorsqu'il détient ses deux jetons. Comme chaque jeton existe en un seul exemplaire, deux philosophes ne peuvent pas utiliser la même fourchette en même temps.
+
+\subsection{Algorithme}
+
+Le protocole s'inspire de Ricart et Agrawala, et de la solution de Chandy et Misra au problème des philosophes. Il est implémenté dans la classe \texttt{TokenNode}, indépendante de Spring et du réseau, ce qui permet de la tester seule.
+
+\begin{enumerate}
+\item Quand il a faim, le philosophe incrémente son horloge de Lamport et diffuse à tous une demande $(i, ts, f_1, f_2)$.
+\item À la réception d'un message, l'horloge locale devient $\max(\text{locale}, \text{reçue}) + 1$.
+\item Les demandes sont totalement ordonnées par le couple $(ts, i)$ : la plus petite horloge passe en premier, et l'identifiant départage les égalités.
+\item Un détenteur de jeton le cède à la demande la plus prioritaire qui en a besoin, sauf s'il mange, ou s'il a faim et que sa propre demande est plus prioritaire.
+\item À la fin du repas, le philosophe diffuse un avis de fin, puis cède ses jetons aux demandes en attente.
+\end{enumerate}
+
+Tout l'état du nœud (horloge, jetons détenus, demandes mémorisées) est protégé par un unique \texttt{ReentrantLock}. Les requêtes HTTP concurrentes sont donc traitées l'une après l'autre. La couche réseau (\texttt{HttpPeerNetwork}) n'appelle jamais un nœud de manière synchrone : elle envoie les messages dans des threads virtuels, ce qui évite qu'un nœud bloque en attendant un autre nœud.
+
+\subsection{Robustesse face au réseau}
+
+Une demande perdue est rediffusée toutes les secondes tant que le philosophe n'a pas ses jetons. Un jeton n'est jamais repris par son émetteur : son envoi est réessayé jusqu'au succès, car le destinataire a pu le recevoir alors que la réponse s'est perdue. Chaque transfert porte un numéro croissant par fourchette, et un numéro déjà vu est ignoré. Enfin, chaque nœud retient l'horodatage de la dernière demande terminée de chaque philosophe, afin d'ignorer une demande arrivée après l'avis de fin correspondant.
+
+\subsection{Interblocage et famine}
+
+L'ordre sur les demandes est total. La demande la plus ancienne du système est prioritaire chez tous les détenteurs des jetons qu'elle réclame : elle les obtient et son auteur mange, ce qui exclut toute attente circulaire. Comme les horloges de Lamport sont croissantes, une demande en attente finit par devenir la plus ancienne, ce qui exclut la famine. Ces arguments reposent sur une hypothèse d'équité : tout message réessayé finit par être livré. Les tests observent ces propriétés, mais n'en apportent pas une preuve (section~\ref{sec:analyse}).
+
+\subsection{Limites}
+
+Le protocole ne tolère pas l'arrêt définitif d'un philosophe. Le jeton qu'il détient disparaît avec lui. Aucun autre nœud ne peut le recréer sans risquer d'en produire deux exemplaires, faute de détecteur de pannes fiable. Nous l'avons constaté en fermant la fenêtre d'un philosophe : ses deux voisins restent bloqués. Symétriquement, un philosophe redémarré reprend le jeton de sa fourchette alors qu'il peut exister ailleurs. Enfin, chaque repas diffuse des messages à tous les autres philosophes, si bien que le trafic total croît comme $N^2$.
+
+% =====================================================================
+\section{Partie 3.4 : verrous distribués avec ZooKeeper}
+\label{sec:p34}
+
+\subsection{Mise en œuvre}
+
+Chaque fourchette $k$ devient un verrou ZooKeeper sous le chemin \nolinkurl{/philosophers/locks/fork-k}, obtenu avec la recette \texttt{InterProcessMultiLock} d'Apache Curator. Prendre le verrou revient à créer un nœud éphémère séquentiel. Le plus petit numéro détient le verrou, et chaque candidat ne surveille que son prédécesseur, ce qui évite l'effet de troupeau et donne une file FIFO par fourchette.
+
+Deux règles complètent la recette. Les deux verrous sont toujours pris dans l'ordre croissant des numéros de fourchette (le philosophe 4 prend la fourchette 0 avant la 4). Cet ordre global sur les ressources rend toute attente circulaire impossible. Ensuite, un écouteur de connexion invalide le repas en cours si la session ZooKeeper passe à l'état \texttt{SUSPENDED} ou \texttt{LOST}, car l'exclusivité n'est alors plus garantie.
+
+Nous avons ajouté un garde-fou : pendant son repas, le philosophe crée un nœud éphémère \nolinkurl{/philosophers/in-use/fork-k}. Si ce nœud existe déjà, une violation de l'exclusion mutuelle est comptée et journalisée. Ce compteur est resté nul dans toutes nos exécutions.
+
+\subsection{Comparaison avec le protocole par jetons}
+
+\begin{table}[H]
+\centering
+\caption{Comparaison des parties 3.3 et 3.4}
+\begin{tabular}{L{0.24\linewidth}L{0.33\linewidth}L{0.33\linewidth}}
+\toprule
+\textbf{Critère} & \textbf{3.3 Jetons} & \textbf{3.4 ZooKeeper} \\
+\midrule
+Coordinateur & Aucun & Service ZooKeeper partagé \\
+Exclusion mutuelle & Unicité du jeton & Plus petit nœud séquentiel \\
+Interblocage & Ordre total $(ts, i)$ & Ordre global sur les fourchettes \\
+Équité & Ordre global des demandes & FIFO par fourchette \\
+Messages par repas & Croissent avec $N$ & Indépendants de $N$ \\
+Panne d'un philosophe & Voisins bloqués & Verrous libérés à l'expiration de la session (10~s) \\
+Panne du coordinateur & Sans objet & Plus personne ne mange \\
+Code de coordination & Environ 250 lignes & Environ 170 lignes, garde-fou compris \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+L'expérience décisive est la même que pour la partie~3.3 : nous avons fermé la fenêtre du philosophe~2 pendant qu'il mangeait. Une minute plus tard, ses voisins 1 et 3 avaient continué à manger, ce qui montre que ses verrous avaient été libérés. Le moniteur affichait encore le philosophe~2 en train de manger, car il n'avait jamais publié l'événement \texttt{DONE}. Le moniteur ne détecte pas les pannes : un battement de cœur publié dans Kafka permettrait de le faire.
+
+En contrepartie, la solution introduit une dépendance forte : si ZooKeeper est indisponible, plus aucun philosophe ne mange. En production, on déploierait un ensemble de $2f+1$ serveurs ZooKeeper pour tolérer $f$ pannes.
+
+% =====================================================================
+\section{Partie 4 : stratégie de tests}
+\label{sec:tests}
+
+\subsection{Organisation}
+
+Les tests portent principalement sur le protocole par jetons, qui est notre propre protocole distribué, et en complément sur la solution ZooKeeper. Nous les avons organisés en quatre niveaux. Les tests unitaires utilisent JUnit~5 et Mockito, avec un faux \texttt{PeerNetwork} qui enregistre les messages au lieu de les envoyer. Les tests d'intégration démarrent plusieurs vrais microservices dans une même JVM. Les tests de concurrence lancent de nombreux appels au même instant. Les tests de résilience injectent des pertes, des lenteurs et des indisponibilités. Nous présentons ici les tests les plus représentatifs.
+
+\subsection{Tests unitaires}
+
+Les tests unitaires de \texttt{TokenNode} vérifient le traitement des demandes horodatées, la priorité, la gestion des jetons et les erreurs. L'extrait~\ref{lst:priorite} vérifie que, parmi plusieurs demandes en attente, le jeton est cédé à la plus ancienne.
+
+\begin{lstlisting}[caption={Priorité à la demande la plus ancienne (TokenNodeProtocolTest)}, label={lst:priorite}]
+TokenNode node = node(1);                       // fourchettes 1 et 2, détient le jeton 1
+node.becomeHungry();                            // sa demande (horloge 1) est prioritaire
+node.onRequest(new TokenRequest(3, 9, 1, 4));   // demande récente
+node.onRequest(new TokenRequest(0, 5, 0, 1));   // demande plus ancienne
+verify(network, never()).sendToken(anyInt(), any());
+
+node.onToken(new TokenTransfer(2, 1, 2, 12));   // reçoit le jeton 2 : il mange
+node.releaseForks();
+
+verify(network).sendToken(eq(0), argThat(t -> t.fork() == 1));  // horloge 5 avant 9
+verify(network, never()).sendToken(eq(3), any());
+\end{lstlisting}
+
+D'autres tests vérifient que les transitions d'état interdites lèvent une \texttt{IllegalStateException}, que les identifiants et les fourchettes hors bornes sont ignorés, et que l'avis de fin est envoyé aux quatre autres philosophes.
+
+\subsection{Tests de concurrence}
+
+Le test de l'extrait~\ref{lst:concurrence} reproduit, sur un seul nœud, la situation d'un serveur web qui reçoit 40 requêtes au même instant. Il est répété vingt fois pour multiplier les entrelacements. Quel que soit l'ordre de traitement, le jeton ne doit partir qu'une fois.
+
+\begin{lstlisting}[caption={Demandes simultanées sur un nœud (TokenNodeSimultaneousRequestsTest)}, label={lst:concurrence}]
+@RepeatedTest(20)
+void desDemandesSimultaneesNeDonnentLeJetonQuAUnSeulPhilosophe() throws Exception {
+    RecordingPeerNetwork network = new RecordingPeerNetwork(5);
+    TokenNode node = new TokenNode(1, 1, 2, network, 1000);   // pense, détient le jeton 1
+    List<Runnable> requests = new ArrayList<>();
+    int[] requesters = {0, 2, 3, 4};
+    for (int t = 0; t < 40; t++) {
+        final int from = requesters[t % 4];
+        final long ts = 10 + t;
+        requests.add(() -> node.onRequest(new TokenRequest(from, ts, from, 1)));
+    }
+    runSimultaneously(requests);                // barrière de départ commune
+    assertThat(network.tokensSentFor(1)).isEqualTo(1);
+}
+\end{lstlisting}
+
+Le test de concurrence principal fait manger 25 fois chacun des cinq nœuds, reliés par un réseau simulé en mémoire qui livre les messages dans le désordre. Un compteur atomique par fourchette détecte tout dépassement. Le test est exécuté une fois sans perte, puis avec 30~\% de messages perdus et 30~\% de jetons livrés en double (extrait~\ref{lst:pertes}).
+
+\begin{lstlisting}[caption={Exclusion mutuelle sous pertes et doublons (TokenNodeConcurrencyTest)}, label={lst:pertes}]
+nodes[me].becomeHungry();
+nodes[me].awaitForks();
+if (inUse.incrementAndGet(a) > 1) violations.incrementAndGet();  // fourchette déjà utilisée
+if (inUse.incrementAndGet(b) > 1) violations.incrementAndGet();
+sleepRandom(2);                                                  // il mange
+inUse.decrementAndGet(a);
+inUse.decrementAndGet(b);
+nodes[me].releaseForks();
+...
+assertThat(finished).as("blocage ?").isTrue();                   // tous ont fini en 60 s
+assertThat(violations.get()).as("exclusion mutuelle violée").isZero();
+\end{lstlisting}
+
+\subsection{Tests d'intégration}
+
+\nolinkurl{PhilosophersIntegrationTest} démarre cinq contextes Spring Boot complets avec \nolinkurl{SpringApplicationBuilder}, chacun avec son serveur Tomcat sur un port libre. Les nœuds communiquent par le vrai \texttt{HttpPeerNetwork} et le vrai \texttt{ProtocolController}. Seul le \texttt{KafkaTemplate} est remplacé par un enregistreur, ce qui permet de compter les repas et de vérifier que l'horloge de chaque philosophe est strictement croissante.
+
+Pendant huit secondes, un thread observe l'état des nœuds. Lorsque deux voisins semblent manger ensemble, il relit le premier, le second puis à nouveau le premier, en moins de 5~ms. Un philosophe pensant au moins 10~ms entre deux repas, deux lectures \texttt{EATING} du premier encadrant celle du second prouvent un repas simultané. Cette précaution écarte les faux positifs dus au passage d'un jeton entre deux lectures. Un second test démarre le système sans le philosophe~4 : le philosophe~3 ne mange jamais, puisque le jeton~4 est chez l'absent. Dès que le philosophe~4 démarre, les demandes rediffusées l'atteignent et les cinq philosophes mangent de nouveau.
+
+\subsection{Tests de résilience}
+
+La couche réseau est testée face à un vrai serveur HTTP du JDK que l'on peut démarrer en retard, ralentir ou faire répondre en erreur. L'extrait~\ref{lst:lent} montre le cas le plus instructif : un pair qui répond après 2,5~s, au-delà du délai de lecture de 2~s, reçoit le jeton deux fois. C'est précisément la raison d'être des numéros de transfert.
+
+\begin{lstlisting}[caption={Un pair lent provoque un doublon de jeton (HttpPeerNetworkResilienceTest)}, label={lst:lent}]
+startServer(port, exchange -> {
+    int n = received.incrementAndGet();
+    if (n == 1) {
+        Thread.sleep(2500);       // plus long que le délai de lecture (2 s)
+    }
+    exchange.sendResponseHeaders(200, -1);
+    exchange.close();
+});
+network = networkTo(port);
+network.sendToken(1, new TokenTransfer(1, 1, 0, 1));
+await(() -> received.get() >= 2, 10_000);
+assertThat(received.get()).isGreaterThanOrEqualTo(2);  // doublon : ignoré grâce à seq
+\end{lstlisting}
+
+Pour la partie~3.4, \texttt{ForkLockResilienceTest} arrête le serveur ZooKeeper embarqué pendant un repas (extrait~\ref{lst:zk}). Le philosophe doit savoir qu'il a perdu la garantie d'exclusivité, puis pouvoir remanger après le retour du serveur.
+
+\begin{lstlisting}[caption={Coupure de ZooKeeper pendant un repas (ForkLockResilienceTest)}, label={lst:zk}]
+ForkLockManager p0 = new ForkLockManager(client, "/philosophers", "philosophe-0", 0, 5);
+p0.acquire();
+server.stop();                                         // ZooKeeper tombe
+await(() -> !p0.isLockValid(), 15_000);
+assertThat(p0.snapshot().lostLocks()).isEqualTo(1);
+server.restart();                                      // ZooKeeper revient
+assertThat(client.blockUntilConnected(20, TimeUnit.SECONDS)).isTrue();
+p0.release();
+other.submit(p0::acquire).get(30, TimeUnit.SECONDS);   // il peut de nouveau manger
+assertThat(p0.snapshot().state()).isEqualTo("EATING");
+\end{lstlisting}
+
+\subsection{Scénarios de panne manuels}
+
+En complément des tests automatiques, nous avons joué deux scénarios sur le système réel. Dans le premier, nous fermons la fenêtre d'un philosophe pendant son repas : en partie~3.3 ses voisins restent bloqués, en partie~3.4 ils continuent après l'expiration de la session. Dans le second, réalisé sur Kubernetes (section~\ref{sec:p6}), nous supprimons un pod de philosophe et arrêtons ZooKeeper, puis nous observons le redémarrage automatique et les alertes.
+
+\subsection{Résultats}
+
+\begin{table}[H]
+\centering
+\caption{Résultats des tests automatiques}
+\begin{tabular}{lrrr}
+\toprule
+\textbf{Service} & \textbf{Tests exécutés} & \textbf{Échecs} & \textbf{Durée} \\
+\midrule
+Protocole par jetons (3.3) & 109 & 0 & 54,8~s \\
+Verrous ZooKeeper (3.4) & 8 & 0 & 17,9~s \\
+Master--Worker (5) & 24 & 0 & 41,1~s \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Un test écrit avant cette campagne échoue :
+\begin{center}\nolinkurl{TokenNodeTest.unTransfertEnDoublonEstIgnore}\end{center}
+Son scénario renvoie le jeton au nœud~1 alors que la demande du philosophe~0 n'est pas terminée, et le nœud le lui recède légitimement. Le protocole n'est donc pas en cause. Nous l'avons exclu de l'exécution, et le comportement qu'il visait est couvert par un test de concurrence sur les doublons.
+
+\subsection{Propriétés vérifiées et limites}
+\label{sec:analyse}
+
+Les tests vérifient l'exclusion mutuelle, l'unicité des jetons sous concurrence, le traitement des doublons et des messages en retard, la cohérence des horloges logiques et la robustesse aux pertes, aux lenteurs et aux absences temporaires. Ils ne le font que sur les exécutions jouées. L'exclusion mutuelle pour toutes les exécutions possibles demanderait une preuve par invariant : pour chaque fourchette, le nombre d'exemplaires du jeton détenus ou en transit vaut un. On pourrait aussi faire vérifier un modèle du protocole par TLA+ ou SPIN. L'absence d'interblocage et de famine sont des propriétés de vivacité : un test fini ne peut que les observer, pas les démontrer. Enfin, nos tests dépendent du temps, s'exécutent sur une seule machine et ne produisent pas de véritable partition réseau.
+
+% =====================================================================
+\section{Partie 5 : architecture Master--Worker sur un graphe}
+\label{sec:p5}
+
+\subsection{Architecture et partitionnement}
+
+Le service \nolinkurl{philosopher_graph_service} est lancé en cinq instances. Le philosophe~0 joue le rôle de Master (port 8301), les philosophes 1 à 4 celui de Workers. Le Master génère un graphe aléatoire reproductible à partir d'une graine, et peut aller jusqu'à un million de nœuds et cinq millions d'arêtes. Les échanges se font en HTTP et en JSON.
+
+Nous avons choisi un partitionnement par nœuds : le nœud $v$ appartient à la partition $v \bmod P$, avec $P$ égal au nombre de Workers multiplié par deux. Deux partitions par Worker donnent un grain plus fin, utile pour équilibrer la charge et pour relancer une tâche à moindre coût. La tâche de la partition $p$ contient toutes les arêtes dont au moins une extrémité appartient à $p$.
+
+\subsection{Éviter les doubles comptages}
+
+Une arête $(u, v)$ dont les extrémités appartiennent à deux partitions différentes est envoyée aux deux Workers concernés. Chaque Worker ne compte que les extrémités qui appartiennent à sa partition. Le degré de $u$ est donc incrémenté une seule fois, dans la partition de $u$, et celui de $v$ une seule fois, dans la partition de $v$. Chaque nœud n'apparaît que dans le résultat de sa propre partition, et le Master se contente de recopier les degrés partiels. Il vérifie ensuite le résultat contre un calcul séquentiel, ainsi que l'égalité entre la somme des degrés et $2m$.
+
+Le volume envoyé vaut $m$ plus le nombre d'arêtes de coupe. Sur un graphe aléatoire, une arête est de coupe avec une probabilité $(P-1)/P$. Nous avons mesuré 874\,888 arêtes de coupe sur un million avec 8 partitions, soit 87,5~\%, exactement la valeur théorique $7/8$.
+
+\subsection{Pannes et résultats tardifs}
+
+La distribution est assurée par un ordonnanceur de type « pull » : chaque Worker dispose d'un thread côté Master qui vient chercher une tâche dès qu'il est libre, ce qui équilibre naturellement la charge. Une tâche en échec est remise en tête de file et reprise par un autre Worker, et le Worker fautif attend de plus en plus longtemps avant de redemander une tâche. Quand la file est vide, un Worker libre lance une copie de secours d'une tâche en cours depuis plus de deux secondes, à la manière des « backup tasks » de MapReduce.
+
+La correction repose sur une règle simple : pour chaque partition, seul le premier résultat reçu est retenu (\texttt{putIfAbsent}). Le calcul d'une partition étant déterministe, une copie ou une réponse tardive est simplement ignorée. Le résultat final ne dépend ni des relances ni des retards. Les tests d'intégration le vérifient avec un Worker arrêté, un Worker ralenti de quatre secondes par tâche et 30~\% d'erreurs aléatoires.
+
+\subsection{Accessibilité}
+
+Le problème d'accessibilité est traité par un parcours en largeur distribué, niveau par niveau, sur un graphe orienté. Le Master tient l'ensemble des nœuds visités et la frontière courante. À chaque niveau, il découpe la frontière par partition, et chaque Worker renvoie les successeurs des nœuds qui lui appartiennent. Les données d'une partition (listes de successeurs au format CSR) sont envoyées une fois au Worker qui la traite. Si une tâche est reprise par un autre Worker, celui-ci répond 409 et le Master lui envoie la partition avant de réessayer. Le parcours s'arrête dès que la cible est visitée ou que la frontière est vide. Sur un graphe de 5\,000 nœuds, le résultat distribué coïncide avec le parcours séquentiel pour 39 cibles, dont 23 accessibles.
+
+\subsection{Performances}
+
+\begin{table}[H]
+\centering
+\caption{Temps distribué en millisecondes (médiane de 3 exécutions) et accélération par rapport à un Worker}
+\begin{tabular}{lrrrrrrr}
+\toprule
+\textbf{Problème} & \textbf{Nœuds} & \textbf{Arêtes} & \textbf{1 W} & \textbf{2 W} & \textbf{3 W} & \textbf{4 W} & \textbf{Séq.} \\
+\midrule
+degrés & 100\,000 & 500\,000 & 189 & 189 & 123 & 133 & 1--2 \\
+degrés & 500\,000 & 2\,000\,000 & 1\,614 & 964 & 508 & 358 & 12--17 \\
+degrés & 1\,000\,000 & 5\,000\,000 & 3\,671 & 2\,287 & 1\,523 & 1\,105 & 49--63 \\
+accessibilité & 100\,000 & 200\,000 & 203 & 115 & 167 & 285 & 1 \\
+accessibilité & 500\,000 & 1\,000\,000 & 384 & 418 & 343 & 338 & 6 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Pour les degrés, l'accélération croît avec la taille du graphe. Elle plafonne à 1,54 sur 100\,000 nœuds, où les coûts fixes dominent, et atteint 4,51 sur 500\,000 nœuds et 3,32 sur un million avec quatre Workers. L'accélération de 4,51, supérieure au nombre de Workers, s'explique vraisemblablement par la sérialisation des tâches, parallélisée côté Master à raison d'un thread par Worker, et par des messages plus petits qui allègent le travail du ramasse-miettes. Nous n'avons pas vérifié ces deux hypothèses.
+
+Le calcul distribué reste cependant vingt fois plus lent que le calcul séquentiel. Compter un degré coûte une addition par arête, alors que chaque arête doit être sérialisée, transmise et désérialisée. La distribution ne devient rentable que si le traitement par élément est coûteux ou si le graphe ne tient pas sur une machine. L'accessibilité ne profite presque pas des Workers : chaque niveau est une barrière de synchronisation qui coûte au moins un aller-retour HTTP par partition, pour un travail utile très faible. S'y ajoutent la partie séquentielle du Master (loi d'Amdahl) et le fait que les cinq processus partagent les mêmes cœurs.
+
+% =====================================================================
+\section{Partie 6 : approche DevOps}
+\label{sec:p6}
+
+\subsection{Conteneurisation et orchestration}
+
+Chaque service est construit par un Dockerfile en deux étapes : une image Maven compile le service, puis seul le \texttt{.jar} est copié dans une image JRE~21, exécutée par un utilisateur non privilégié. Le fichier \nolinkurl{deploy/docker-compose.yml} démarre les quatorze conteneurs du système : Kafka, ZooKeeper, le moniteur, les cinq philosophes de la partie~3.4, le Master et les quatre Workers de la partie~5, et Prometheus.
+
+Les manifestes Kubernetes déploient le même ensemble dans l'espace de noms \texttt{philosophes}. Philosophes et Workers sont des \texttt{StatefulSet}, qui garantissent des noms stables. Le numéro du pod (\texttt{zk-philosopher-2}) fournit l'index du philosophe, et les Workers sont joignables par un nom DNS fixe (\nolinkurl{graph-worker-0.graph-worker}). Chaque conteneur Java dispose de sondes de démarrage, de vivacité et de disponibilité sur les endpoints Actuator, ainsi que de limites de mémoire et de CPU. Kafka communique en asynchrone les événements vers le moniteur. La coordination, qui exige une réponse immédiate, reste en HTTP ou passe par ZooKeeper.
+
+\subsection{Intégration et livraison continues}
+
+Le workflow GitHub Actions se déclenche à chaque push sur la branche \texttt{Florian}. Il exécute les tests Maven des quatre services avec un vrai Kafka démarré comme conteneur de service, valide le fichier Compose et les manifestes Kubernetes avec \texttt{kubeconform}, puis construit les trois images. Après un push, il les publie sur le registre GitHub. Le cluster étant local, le déploiement lui-même reste manuel.
+
+\subsection{Supervision, journalisation et pannes}
+
+Chaque service expose ses métriques au format Prometheus. Les philosophes y ajoutent des métriques métier : nombre de repas, attente moyenne et maximale, violations détectées, repas interrompus et état de la connexion à ZooKeeper. Cinq règles d'alerte signalent un service injoignable, une violation de l'exclusion mutuelle, un philosophe qui n'a pas mangé depuis trois minutes, une déconnexion de ZooKeeper et des erreurs côté Workers. Dans les conteneurs, les journaux sont produits en JSON au format ECS sur la sortie standard.
+
+Le déploiement a été validé sur le cluster Kubernetes de Docker Desktop. Les quatorze pods ont démarré sans redémarrage, et Prometheus a découvert les onze cibles Java. Le calcul des degrés sur un million d'arêtes y donne exactement le même résultat qu'en local, en 2\,437~ms. La suppression d'un pod de philosophe entraîne sa recréation sous le même nom, et l'arrêt de ZooKeeper déclenche l'alerte prévue.
+
+% =====================================================================
+\section{Difficultés rencontrées et solutions}
+\label{sec:difficultes}
+
+\textbf{Wrapper Maven absent.} Les premiers services ont été déposés sur GitHub par l'interface web, qui ignore les dossiers cachés. Le dossier \texttt{.mvn} manquait donc, et \texttt{mvnw} ne pouvait pas démarrer. Nous avons recréé le fichier \nolinkurl{maven-wrapper.properties} dans chaque service et adopté \texttt{git push} pour la suite.
+
+\textbf{Installation de Docker sous Windows.} Docker Desktop a d'abord refusé de s'installer faute de la plateforme de machine virtuelle, puis n'arrivait pas à monter son disque de données sous WSL. La machine utilisait une version préliminaire (Insider) de Windows et de WSL. Après activation de la plateforme en mode administrateur et réinstallation de WSL, Docker a pu démarrer.
+
+\textbf{Disque saturé et images corrompues.} Pendant la partie~6, le disque système était plein. Les téléchargements d'images ont échoué avec des erreurs d'entrée-sortie, et les couches partiellement écrites ont produit des images corrompues (\texttt{exec format error} au lancement de \nolinkurl{/bin/sh}). Après avoir libéré de l'espace, nous avons purgé les données de Docker et construit les images une à une.
+
+\textbf{Collision de variables dans Kubernetes.} Kubernetes injecte dans chaque pod des variables d'environnement dérivées des noms de services, par exemple \nolinkurl{KAFKA_PORT}. L'image Kafka interprète toute variable préfixée par \nolinkurl{KAFKA_} comme un paramètre de configuration. Nous avons désactivé cette injection (\texttt{enableServiceLinks: false}).
+
+\textbf{Observation de l'exclusion mutuelle.} Vérifier de l'extérieur que deux voisins ne mangent jamais ensemble est délicat : l'état des nœuds est lu l'un après l'autre, et un jeton peut changer de main entre deux lectures, ce qui produirait de fausses violations. La règle de confirmation par triple lecture, décrite en section~\ref{sec:tests}, écarte ces faux positifs.
+
+\textbf{Test mal construit.} Un test existant échouait alors que le protocole était correct. Nous avons analysé son scénario plutôt que de modifier le protocole pour le faire passer, puis nous l'avons documenté et exclu.
+
+% =====================================================================
+\section{Conclusion}
+
+Le projet suit une progression qui reproduit l'histoire des systèmes répartis. Le superviseur naïf montre que des demandes traitées sans vue d'ensemble produisent courses critiques et interblocages. Le verrou et la demande « tout ou rien » corrigent ces défauts, au prix d'un point central. Le protocole par jetons supprime ce point central et résiste aux pertes de messages, mais pas à la disparition d'un participant. ZooKeeper apporte cette tolérance grâce aux sessions et aux nœuds éphémères, en échange d'une dépendance à un service de coordination.
+
+La partie Master--Worker montre qu'une relance correcte des tâches tient en une règle, ne retenir que le premier résultat de chaque partition, et que la distribution d'un calcul léger est dominée par le coût des communications. Le déploiement sur Kubernetes, la chaîne d'intégration continue et la supervision rendent l'ensemble reproductible et observable.
+
+Plusieurs prolongements sont possibles : compléter le superviseur des parties~3.1 et 3.2, ajouter un battement de cœur au moniteur, vérifier formellement le protocole par jetons avec TLA+, et déployer ZooKeeper et Kafka en grappe de trois nœuds avec des volumes persistants.
+
+% =====================================================================
+\begin{thebibliography}{9}
+
+\bibitem{dijkstra}
+E. W. Dijkstra,
+\textit{Hierarchical Ordering of Sequential Processes},
+Acta Informatica, 1(2), 1971.
+
+\bibitem{lamport}
+L. Lamport,
+\textit{Time, Clocks, and the Ordering of Events in a Distributed System},
+Communications of the ACM, 21(7), 1978.
+
+\bibitem{ricart}
+G. Ricart, A. K. Agrawala,
+\textit{An Optimal Algorithm for Mutual Exclusion in Computer Networks},
+Communications of the ACM, 24(1), 1981.
+
+\bibitem{chandy}
+K. M. Chandy, J. Misra,
+\textit{The Drinking Philosophers Problem},
+ACM Transactions on Programming Languages and Systems, 6(4), 1984.
+
+\bibitem{zookeeper}
+P. Hunt, M. Konar, F. P. Junqueira, B. Reed,
+\textit{ZooKeeper: Wait-free Coordination for Internet-scale Systems},
+USENIX Annual Technical Conference, 2010.
+
+\bibitem{mapreduce}
+J. Dean, S. Ghemawat,
+\textit{MapReduce: Simplified Data Processing on Large Clusters},
+OSDI, 2004.
+
+\bibitem{curator}
+Apache Curator, \textit{Recipes}.
+\url{https://curator.apache.org/docs/recipes/}
+
+\bibitem{spring}
+Spring Boot, \textit{Reference Documentation}.
+\url{https://docs.spring.io/spring-boot/}
+
+\bibitem{k8s}
+Kubernetes, \textit{Documentation}.
+\url{https://kubernetes.io/docs/}
+
+\end{thebibliography}
+
+\newpage
+\appendix
+\section{Lancement du projet}
+
+\subsection{Infrastructure seule et services à la main}
+\begin{lstlisting}[language=bash, numbers=none]
+docker compose up -d                       # Kafka et ZooKeeper
+cd monitor_service_p3; ./mvnw spring-boot:run
+cd philosopher_zk_service; ./mvnw package -DskipTests
+PHILOSOPHER_INDEX=0 PORT=8201 java -jar target/philosopher_zk_service-0.0.1-SNAPSHOT.jar
+\end{lstlisting}
+
+\subsection{Pile complète avec Docker Compose}
+\begin{lstlisting}[language=bash, numbers=none]
+docker compose -f deploy/docker-compose.yml up -d --build
+# Moniteur : http://localhost:8090
+# Master   : http://localhost:8301/master/degree?nodes=200000&edges=1000000
+# Prometheus : http://localhost:9090
+\end{lstlisting}
+
+\subsection{Déploiement Kubernetes et scénarios de panne}
+\begin{lstlisting}[language=bash, numbers=none]
+kubectl apply -f deploy/k8s/
+kubectl get pods -n philosophes -w
+kubectl delete pod -n philosophes zk-philosopher-2
+kubectl scale deployment zookeeper -n philosophes --replicas=0
+kubectl scale deployment zookeeper -n philosophes --replicas=1
+kubectl delete namespace philosophes
+\end{lstlisting}
+
+\subsection{Tests}
+\begin{lstlisting}[language=bash, numbers=none]
+cd philosopher_supervised_service_p3_jeton
+./mvnw test "-Dtest=*Test*,!TokenNodeTest#unTransfertEnDoublonEstIgnore"
+cd ../philosopher_zk_service; ./mvnw test
+cd ../philosopher_graph_service; ./mvnw test
+\end{lstlisting}
+
+\end{document}

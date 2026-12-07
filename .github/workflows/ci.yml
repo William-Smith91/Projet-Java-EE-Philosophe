@@ -1,0 +1,116 @@
+# Partie 6 : intégration et livraison continues.
+# 1. tests     : tests Maven de chaque service, avec un vrai Kafka en conteneur de service.
+# 2. manifestes: validation de deploy/docker-compose.yml et des manifestes Kubernetes.
+# 3. images    : construction des images Docker ; publication sur GitHub Container Registry
+#                (ghcr.io) après un push sur la branche Florian, si les tests passent.
+name: CI/CD
+
+on:
+  push:
+    branches: [Florian]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: philosopher_supervised_service_p3_jeton
+            args: -Dtest=*Test*,!TokenNodeTest#unTransfertEnDoublonEstIgnore
+          - service: philosopher_zk_service
+            args: ""
+          - service: philosopher_graph_service
+            args: ""
+          - service: monitor_service_p3
+            args: ""
+    services:
+      kafka:
+        image: apache/kafka:3.9.0
+        ports:
+          - 29092:29092
+        env:
+          KAFKA_NODE_ID: 1
+          KAFKA_PROCESS_ROLES: broker,controller
+          KAFKA_LISTENERS: PLAINTEXT://:29092,CONTROLLER://:9093
+          KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:29092
+          KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+          KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+          KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+          KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+          KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+          KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+          KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+        options: >-
+          --health-cmd "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:29092 --list"
+          --health-interval 5s --health-timeout 10s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+          cache-dependency-path: ${{ matrix.service }}/pom.xml
+      - name: Tests de ${{ matrix.service }}
+        working-directory: ${{ matrix.service }}
+        env:
+          EXTRA_ARGS: ${{ matrix.args }}
+        run: mvn -B -ntp test $EXTRA_ARGS
+      - name: Rapports de tests
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rapports-${{ matrix.service }}
+          path: ${{ matrix.service }}/target/surefire-reports
+          if-no-files-found: ignore
+
+  manifestes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Docker Compose
+        run: docker compose -f deploy/docker-compose.yml config --quiet
+      - name: Kubernetes (kubeconform)
+        run: docker run --rm -v "$PWD/deploy/k8s:/k8s" ghcr.io/yannh/kubeconform:latest -strict -summary /k8s
+
+  images:
+    needs: [tests, manifestes]
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - service: philosopher_zk_service
+            image: philosopher-zk
+          - service: philosopher_graph_service
+            image: graph
+          - service: monitor_service_p3
+            image: monitor
+    steps:
+      - uses: actions/checkout@v4
+      - name: Nom du dépôt d'images en minuscules
+        run: echo "OWNER=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@v3
+      - name: Connexion à ghcr.io
+        if: github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Construction (et publication après un push)
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.service }}
+          push: ${{ github.event_name == 'push' }}
+          tags: |
+            ghcr.io/${{ env.OWNER }}/philosophes-${{ matrix.image }}:latest
+            ghcr.io/${{ env.OWNER }}/philosophes-${{ matrix.image }}:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

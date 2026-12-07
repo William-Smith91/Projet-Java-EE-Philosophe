@@ -1,0 +1,36 @@
+# Règles d'alerte communes à Docker Compose et Kubernetes. Visibles dans Prometheus, onglet Alerts.
+groups:
+  - name: philosophes
+    rules:
+      - alert: ServiceInjoignable
+        expr: up == 0
+        for: 30s
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.instance }} ne répond plus depuis 30 s"
+
+      - alert: ExclusionMutuelleViolee
+        expr: increase(philosopher_violations_total[5m]) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.philosopher }} a utilisé une fourchette déjà prise"
+
+      - alert: PhilosopheAffame
+        expr: increase(philosopher_meals_total[2m]) == 0
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.philosopher }} n'a pas mangé depuis 3 minutes (blocage ou famine)"
+
+      - alert: ZooKeeperDeconnecte
+        expr: philosopher_zookeeper_connected == 0
+        for: 30s
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.philosopher }} n'est plus connecté à ZooKeeper"
+
+      - alert: WorkerEnErreur
+        expr: sum by (instance) (rate(http_server_requests_seconds_count{uri=~"/worker/.*", status=~"5.."}[1m])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.instance }} renvoie des erreurs 5xx au Master"

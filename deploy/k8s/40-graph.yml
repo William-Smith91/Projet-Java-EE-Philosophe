@@ -1,0 +1,104 @@
+# Partie 5 : 4 Workers (StatefulSet, noms stables) et 1 Master. Master accessible sur http://localhost:8301
+apiVersion: v1
+kind: Service
+metadata:
+  name: graph-worker
+  namespace: philosophes
+spec:
+  clusterIP: None                      # graph-worker-0.graph-worker ... graph-worker-3.graph-worker
+  selector: { app: graph-worker }
+  ports:
+    - name: http
+      port: 8301
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: graph-worker
+  namespace: philosophes
+spec:
+  serviceName: graph-worker
+  replicas: 4                          # à garder cohérent avec WORKERS du Master
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: { app: graph-worker }
+  template:
+    metadata:
+      labels: { app: graph-worker }
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: worker
+          image: philosophes/graph:latest
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-c", "export PHILOSOPHER_ID=philosophe-$$(( ${HOSTNAME##*-} + 1 )); exec java -jar /app/app.jar"]
+          ports:
+            - containerPort: 8301
+          env:
+            - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=75" }
+            - { name: LOGGING_STRUCTURED_FORMAT_CONSOLE, value: "ecs" }
+          startupProbe:
+            httpGet: { path: /actuator/health/liveness, port: 8301 }
+            periodSeconds: 5
+            failureThreshold: 36
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: 8301 }
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: 8301 }
+            periodSeconds: 5
+          resources:
+            requests: { memory: 256Mi, cpu: 100m }
+            limits: { memory: 768Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: graph-master
+  namespace: philosophes
+spec:
+  type: LoadBalancer
+  selector: { app: graph-master }
+  ports:
+    - name: http
+      port: 8301
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: graph-master
+  namespace: philosophes
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: graph-master }
+  template:
+    metadata:
+      labels: { app: graph-master }
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: master
+          image: philosophes/graph:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8301
+          env:
+            - { name: PHILOSOPHER_ID, value: "philosophe-0" }
+            - name: WORKERS
+              value: "http://graph-worker-0.graph-worker:8301,http://graph-worker-1.graph-worker:8301,http://graph-worker-2.graph-worker:8301,http://graph-worker-3.graph-worker:8301"
+            - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=75" }
+            - { name: LOGGING_STRUCTURED_FORMAT_CONSOLE, value: "ecs" }
+          startupProbe:
+            httpGet: { path: /actuator/health/liveness, port: 8301 }
+            periodSeconds: 5
+            failureThreshold: 36
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: 8301 }
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: 8301 }
+            periodSeconds: 5
+          resources:
+            requests: { memory: 512Mi, cpu: 200m }
+            limits: { memory: 1536Mi }

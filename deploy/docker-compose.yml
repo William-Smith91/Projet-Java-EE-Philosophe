@@ -1,0 +1,160 @@
+# Partie 6 : pile complète en conteneurs (3.4 et partie 5).
+# Lancement depuis la racine du dépôt : docker compose -f deploy/docker-compose.yml up -d --build
+# Les images construites ici (philosophes/...) servent aussi au déploiement Kubernetes (deploy/k8s).
+name: philosophes
+
+x-java: &java-env
+  JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=75
+  LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs        # journaux JSON sur la sortie standard
+
+x-philosopher: &philosopher
+  image: philosophes/philosopher-zk:latest
+  build: ../philosopher_zk_service
+  restart: unless-stopped
+  depends_on:
+    kafka:
+      condition: service_healthy
+    zookeeper:
+      condition: service_started
+  deploy:
+    resources:
+      limits:
+        memory: 512M
+
+x-philosopher-env: &philosopher-env
+  <<: *java-env
+  KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+  ZOOKEEPER_CONNECT: zookeeper:2181
+  PHILOSOPHER_COUNT: "5"
+
+x-graph: &graph
+  image: philosophes/graph:latest
+  build: ../philosopher_graph_service
+  restart: unless-stopped
+  deploy:
+    resources:
+      limits:
+        memory: 768M
+
+services:
+
+  # ---------------- Infrastructure ----------------
+
+  kafka:
+    image: apache/kafka:3.9.0
+    restart: unless-stopped
+    ports:
+      - "29092:29092"                         # accès depuis la machine hôte
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+
+  zookeeper:
+    image: zookeeper:3.9
+    restart: unless-stopped
+    ports:
+      - "2181:2181"
+
+  # ---------------- Partie 3.4 : philosophes coordonnés par ZooKeeper ----------------
+
+  monitor:
+    image: philosophes/monitor:latest
+    build: ../monitor_service_p3
+    restart: unless-stopped
+    depends_on:
+      kafka:
+        condition: service_healthy
+    ports:
+      - "8090:8090"
+    environment:
+      <<: *java-env
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      MONITOR_TITLE: Philosophes (ZooKeeper, partie 3.4)
+
+  philo-0:
+    <<: *philosopher
+    ports: ["8201:8201"]
+    environment:
+      <<: *philosopher-env
+      PHILOSOPHER_INDEX: "0"
+  philo-1:
+    <<: *philosopher
+    ports: ["8202:8201"]
+    environment:
+      <<: *philosopher-env
+      PHILOSOPHER_INDEX: "1"
+  philo-2:
+    <<: *philosopher
+    ports: ["8203:8201"]
+    environment:
+      <<: *philosopher-env
+      PHILOSOPHER_INDEX: "2"
+  philo-3:
+    <<: *philosopher
+    ports: ["8204:8201"]
+    environment:
+      <<: *philosopher-env
+      PHILOSOPHER_INDEX: "3"
+  philo-4:
+    <<: *philosopher
+    ports: ["8205:8201"]
+    environment:
+      <<: *philosopher-env
+      PHILOSOPHER_INDEX: "4"
+
+  # ---------------- Partie 5 : Master et Workers ----------------
+
+  graph-master:
+    <<: *graph
+    ports: ["8301:8301"]
+    depends_on: [graph-worker-1, graph-worker-2, graph-worker-3, graph-worker-4]
+    environment:
+      <<: *java-env
+      PHILOSOPHER_ID: philosophe-0
+      WORKERS: http://graph-worker-1:8301,http://graph-worker-2:8301,http://graph-worker-3:8301,http://graph-worker-4:8301
+  graph-worker-1:
+    <<: *graph
+    environment:
+      <<: *java-env
+      PHILOSOPHER_ID: philosophe-1
+  graph-worker-2:
+    <<: *graph
+    environment:
+      <<: *java-env
+      PHILOSOPHER_ID: philosophe-2
+  graph-worker-3:
+    <<: *graph
+    environment:
+      <<: *java-env
+      PHILOSOPHER_ID: philosophe-3
+  graph-worker-4:
+    <<: *graph
+    environment:
+      <<: *java-env
+      PHILOSOPHER_ID: philosophe-4
+
+  # ---------------- Supervision ----------------
+
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    restart: unless-stopped
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus/prometheus-compose.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
