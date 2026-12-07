@@ -122,3 +122,13 @@ docker compose up -d kafka zookeeper
 | `philosopher_graph_service` | 5 | Master et Workers, calcul sur graphe |
 | `deploy`, `.github/workflows` | 6 | Docker Compose, Kubernetes, Prometheus, CI/CD |
 | `docker-compose.yml` (racine) | | Kafka et ZooKeeper seuls, pour lancer les parties à la main |
+
+## Contributeurs
+
+* **William Smith** — [@William-Smith91](https://github.com/William-Smith91)
+* **Florian Grolleau** — [@Flor5378](https://github.com/Flor5378)
+* **Romain Jaffuel** — [@Romain-Jaffuel](https://github.com/Romain-Jaffuel)
+
+## Licence
+
+Ce projet est sous licence **MIT** — voir le fichier [LICENSE](./LICENSE) pour plus de détails.
